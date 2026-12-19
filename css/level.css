@@ -218,15 +218,20 @@ body {
 /* 原站 .level_para_line { display:block; width:auto; min-width:900px; background:#ffffff;
      border-radius:4px; box-shadow: inset 0 0 4px rgb(84,53,7,0.2);
      padding:3px; padding-bottom:0; margin:auto auto; margin-bottom:10px }
-   原站 max-width 随断点变化（见 level.css）：<768→600px、≥768→760、≥1024→960、≥1280→1200。
-   **min-width:900px 恒压过 max-width**，所以桌面端任何窗口宽度下行宽都是 900px、
-   30px 字号下每行字数恒为 27 —— 这正是「一行的文字数」与原站一致的关键，勿再放开。
-   窗口窄于 900px 时由 .level_main 横向滚动，与原站表现相同。 */
+
+   ★ 与「per 恒为 27」配套的宽度规则（2026-10-28 修正，原写法会溢出）：
+     per 恒 27 意味着「一行内容的宽度 = 27 × 当前字号」——
+       30px → 810px、40px → 1080px、50px → 1350px、90px → 2430px。
+     原站把 max-width 卡在 1200px，于是 **50px 档起内容就顶出白卡片**（实测溢出 154px），
+     90px 档溢出 1234px，输入框只能看到 27 字里的 13 字。
+     所以这里改成 width:max-content + 不再设上限：卡片永远刚好包住这一行，
+     宽了就由 .level_main 横向滚动（与原站「窄窗口宁可横向滚动」的策略一致）。
+     30px 默认档下 27 字 = 810px < min-width 900px，卡片仍是 900px —— 与原来逐像素一致。 */
 .level_para_line {
   display: block;
-  width: auto;
+  width: max-content;
   min-width: 900px;
-  max-width: 600px;
+  max-width: none;
   background: #ffffff;
   border-radius: 4px;
   box-shadow: inset 0 0 4px rgba(84, 53, 7, .2);
@@ -235,10 +240,16 @@ body {
   margin: auto auto;
   margin-bottom: 10px;
   transition: none;
+  /* 长文性能：屏幕外的行跳过布局与绘制。
+     5 万字 = 2500 行 / 15 万节点，不加这条时进入练习页要 1.5s、每次按键到下一帧 38ms。
+     高度用 JS 写入的 --line-h（实测 16px 档 81 / 30px 档 100 / 50px 档 126 / 90px 档 179），
+     auto 关键字会让浏览器记住已渲染过的真实高度，滚回去不会跳。 */
+  content-visibility: auto;
+  contain-intrinsic-size: var(--line-w, 900px) var(--line-h, 97px);
 }
-@media (min-width: 768px)  { .level_para_line { max-width: 760px; } }
-@media (min-width: 1024px) { .level_para_line { max-width: 960px; } }
-@media (min-width: 1280px) { .level_para_line { max-width: 1200px; } }
+/* 首屏这 20 行强制真实渲染：一是本来就在视口里，二是 JS 要拿它量出真实行高，
+   如果首行也被 content-visibility 跳过，量到的就是占位估算值，会自己套自己。 */
+.level_para_line:nth-child(-n+20) { content-visibility: visible; }
 .level_para_line .words_box {
   display: block; user-select: none;
   /* nowrap：一行内的格子绝不折行，否则会与输入框的单行排版错位（1:1 网格必须保住） */

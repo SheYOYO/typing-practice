@@ -1,7 +1,13 @@
 /* 完整走原站自己的判定：先打完第 1 行，再在第 2 行一次性填入整行前缀。 */
 const { chromium } = require('playwright-core');
 const path = require('path');
-const EXE = path.join(process.env.HOME, 'AppData/Local/ms-playwright/chromium-1243/chrome-win64/chrome.exe');
+const EXE = (function () {
+  var p = path.join(process.env.HOME || '', 'AppData/Local/ms-playwright/chromium-1243/chrome-win64/chrome.exe');
+  if (require('fs').existsSync(p)) return p;
+  var cand = [process.env.NZD_CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'];
+  for (var i = 0; i < cand.length; i++) if (cand[i] && require('fs').existsSync(cand[i])) return cand[i];
+  return p;
+})();
 (async () => {
   const browser = await chromium.launch({ executablePath: EXE, args: ['--ignore-certificate-errors', '--no-sandbox', '--disable-gpu'] });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

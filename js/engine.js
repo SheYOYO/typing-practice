@@ -65,19 +65,41 @@
     return cfg;
   }
 
+  /* 把任意来源（旧版本 / 手改 / 损坏）的配置收进合法范围，避免一个坏值把设置面板或渲染带崩 */
+  function normalizeCfg(c) {
+    c.hint = (c.hint === 'error' || c.hint === 'off') ? c.hint : 'always';
+    c.sound = c.sound ? 1 : 0;
+    var v = +c.sound_volume;
+    c.sound_volume = isFinite(v) ? Math.max(0, Math.min(10, Math.round(v))) : DEFAULT_CFG.sound_volume;
+    c.sound_theme = /^[0-3]$/.test(String(c.sound_theme)) ? String(c.sound_theme) : DEFAULT_CFG.sound_theme;
+    c.sound2_theme = /^[0-3]$/.test(String(c.sound2_theme)) ? String(c.sound2_theme) : DEFAULT_CFG.sound2_theme;
+    var bg = c.bg == null ? '' : String(c.bg), bgOk = false;
+    for (var i = 0; i < BG_THEMES.length; i++) if (BG_THEMES[i].id === bg) { bgOk = true; break; }
+    c.bg = bgOk ? bg : DEFAULT_CFG.bg;
+    c.dark = !!c.dark;
+    var fs = +c.fontSize;
+    c.fontSize = (isFinite(fs) && fs === Math.floor(fs) && fs >= 1 && fs <= 9) ? fs : DEFAULT_CFG.fontSize;
+    c.__font_scale = 'label';
+    return c;
+  }
+
   function loadCfg() {
     try {
       var raw = localStorage.getItem(CFG_KEY);
       if (raw) {
-        var c = migrateCfg(Object.assign({}, DEFAULT_CFG, JSON.parse(raw)));
-        saveCfg(c);
-        return c;
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          var c = normalizeCfg(migrateCfg(Object.assign({}, DEFAULT_CFG, parsed)));
+          saveCfg(c);
+          return c;
+        }
       }
     } catch (e) {}
-    return Object.assign({}, DEFAULT_CFG, { __font_scale: 'label' });
+    return normalizeCfg(Object.assign({}, DEFAULT_CFG, { __font_scale: 'label' }));
   }
   function saveCfg(c) {
-    try { localStorage.setItem(CFG_KEY, JSON.stringify(c)); } catch (e) {}
+    try { localStorage.setItem(CFG_KEY, JSON.stringify(c)); return true; }
+    catch (e) { return false; }
   }
 
   /* ================== [A] 引擎主体 ================== */
@@ -101,8 +123,11 @@
 
   Engine.prototype.mount = function (rootEl, article, opts) {
     opts = opts || {};
+    this.cfg = loadCfg();   // 每次进练习都重读设置：导入备份套用设置后无需刷新即生效
     this.root = rootEl;
     this.article = article;
+    // 整套回调存一份：restart() 要原样复用，否则「重来」后底栏的上一关/下一关会消失
+    this._opts = opts;
     this.onFinish = opts.onFinish || function () {};
     this.onExit = opts.onExit || function () {};
     // 底栏「上一关 / 下一关」的目标（原站跳相邻关卡，这里跳相邻文章；为空则按钮隐藏）
@@ -121,6 +146,8 @@
     this.startTime = 0;
     this._lastSig = null;
     this.composing = false;
+    this._destroyed = false;
+    this._finishTimer = null;
 
     this.root.innerHTML = '';
     this.root.className = 'level_wrap' + (this.cfg.dark ? ' level_dark' : '');
@@ -137,6 +164,7 @@
     this.measureAndRender();
     this.bindKeys();
     this.bindResize();
+    this.bindScroll();
     this.syncCfgUI();
     this.setStats(0, 0, 0, this.totalChars, 0);
     this.setProcess();
@@ -316,23 +344,23 @@
     root.addEventListener('change', function (ev) {
       var n = ev.target.name;
       if (!n) return;
-      if (n === 'hint') { self.cfg.hint = ev.target.value; saveCfg(self.cfg); self.updateHint(); }
-      if (n === 'sound') { self.cfg.sound = ev.target.value === '1' ? 1 : 0; saveCfg(self.cfg); global.Sfx.config.sound = self.cfg.sound; }
-      if (n === 'sound_theme') { self.cfg.sound_theme = ev.target.value; saveCfg(self.cfg); global.Sfx.config.sound_theme = self.cfg.sound_theme; global.Sfx.playCorrect(); }
-      if (n === 'sound2_theme') { self.cfg.sound2_theme = ev.target.value; saveCfg(self.cfg); global.Sfx.config.sound2_theme = self.cfg.sound2_theme; global.Sfx.playError(); }
+      if (n === 'hint') { self.cfg.hint = ev.target.value; if (!saveCfg(self.cfg)) self.warnCfgFail(); self.updateHint(); }
+      if (n === 'sound') { self.cfg.sound = ev.target.value === '1' ? 1 : 0; if (!saveCfg(self.cfg)) self.warnCfgFail(); global.Sfx.config.sound = self.cfg.sound; }
+      if (n === 'sound_theme') { self.cfg.sound_theme = ev.target.value; if (!saveCfg(self.cfg)) self.warnCfgFail(); global.Sfx.config.sound_theme = self.cfg.sound_theme; global.Sfx.playCorrect(); }
+      if (n === 'sound2_theme') { self.cfg.sound2_theme = ev.target.value; if (!saveCfg(self.cfg)) self.warnCfgFail(); global.Sfx.config.sound2_theme = self.cfg.sound2_theme; global.Sfx.playError(); }
     });
     root.addEventListener('input', function (ev) {
       var n = ev.target.name;
       if (n === 'sound_volume') {
         self.cfg.sound_volume = +ev.target.value;
-        saveCfg(self.cfg);
+        if (!saveCfg(self.cfg)) self.warnCfgFail();
         global.Sfx.config.sound_volume = self.cfg.sound_volume;
         var lbl = root.querySelector('#sound_volume_value');
         if (lbl) lbl.textContent = self.cfg.sound_volume;
         global.Sfx.playCorrect();   // 原站：拖动音量滑杆会试听一次
       }
       if (n === 'fontSize') {
-        self.cfg.fontSize = +ev.target.value; saveCfg(self.cfg); self.applyFont();
+        self.cfg.fontSize = +ev.target.value; if (!saveCfg(self.cfg)) self.warnCfgFail(); self.applyFont();
         var fv = root.querySelector('#font_size_value');
         if (fv) fv.textContent = self.cfg.fontSize;
       }
@@ -341,6 +369,22 @@
     /* 保存引用，供同步 UI */
     this._toolRoot = root;
     return root;
+  };
+
+  /* 设置写入失败（配额满 / 存储被禁用）时明确提示，不静默吞掉（产品底线 §六.18.1） */
+  Engine.prototype.warnCfgFail = function () {
+    if (!this.root || this._cfgWarnEl) return;
+    var self = this;
+    var d = document.createElement('div');
+    d.className = 'answer_tip';
+    d.textContent = '⚠ 设置没有保存成功：浏览器存储空间已满或被禁用';
+    this.root.appendChild(d);
+    this._cfgWarnEl = d;
+    setTimeout(function () { d.classList.add('out'); }, 1800);
+    setTimeout(function () {
+      if (d.parentNode) d.parentNode.removeChild(d);
+      if (self._cfgWarnEl === d) self._cfgWarnEl = null;
+    }, 2400);
   };
 
   Engine.prototype.syncCfgUI = function () {
@@ -371,7 +415,7 @@
   /* ---------- [C-3] 背景主题 ---------- */
   Engine.prototype.setBg = function (id) {
     this.cfg.bg = id || '';
-    saveCfg(this.cfg);
+    if (!saveCfg(this.cfg)) this.warnCfgFail();
     this.applyBg();
   };
 
@@ -408,11 +452,33 @@
       if (this.computePer() !== this.per) { this.measureAndRender(); return; }
     }
     this.applyCharWidths();
+    this.syncLineHeight();
+  };
+
+  /* 把「行卡片的内容高度」写给 CSS 变量 --line-h。
+     .level_para_line 用了 content-visibility:auto，屏幕外的行不参与布局，
+     高度靠 contain-intrinsic-size 撑开；估错了滚动条会随滚动跳动。
+     ⚠ contain-intrinsic-size 指的是**内容盒**高度，卡片自身还有 padding:3px，
+       所以这里必须减掉 padding，否则每行会多出 3px、2500 行累计差 7 千多像素。
+     首帧量到的可能是字体未稳定时的高度，故下一帧再校一次。 */
+  Engine.prototype.syncLineHeight = function () {
+    var self = this;
+    function apply() {
+      if (!self.cards || !self.cards.length || !self.linesBox) return;
+      var c = self.cards[0];
+      if (!c) return;
+      var cs = getComputedStyle(c);
+      var h = c.getBoundingClientRect().height -
+              (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+      if (h > 0) self.linesBox.style.setProperty('--line-h', Math.round(h) + 'px');
+    }
+    apply();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(apply);
   };
 
   Engine.prototype.toggleDark = function () {
     this.cfg.dark = !this.cfg.dark;
-    saveCfg(this.cfg);
+    if (!saveCfg(this.cfg)) this.warnCfgFail();
     this.root.classList.toggle('level_dark', this.cfg.dark);
   };
 
@@ -428,6 +494,7 @@
     page.appendChild(linesBox);
     pages.appendChild(page);
     main.appendChild(pages);
+    this.mainEl = main;
     this.linesBox = linesBox;
     return main;
   };
@@ -482,10 +549,11 @@
   Engine.prototype.measureWidths = function (chars) {
     var fs = this.fontPx();
     var map = _wcache[fs] || (_wcache[fs] = {});
-    var need = [];
+    var need = [], pend = Object.create(null);
     for (var i = 0; i < chars.length; i++) {
       var c = chars[i];
-      if (map[c] === undefined && need.indexOf(c) < 0) need.push(c);
+      // 用哈希表去重（旧写法 need.indexOf 是 O(n²)，几千个不重复字符时会白卡）
+      if (map[c] === undefined && !pend[c]) { pend[c] = 1; need.push(c); }
     }
     if (!need.length) return map;
 
@@ -494,6 +562,12 @@
                          'white-space:pre;pointer-events:none;';
     var probe = el('div', 'level_para_line');
     probe.style.setProperty('--hz-size', fs + 'px');
+    // 探针在屏幕外，必须显式关掉 content-visibility：否则它会被判定为「不需要渲染」，
+    // 里面每个字量出来的宽度都是 0，逐格对齐会整体失效。
+    probe.style.contentVisibility = 'visible';
+    // 卡片已是 width:max-content，探针里塞着全文所有不重复字符（可能几千个），
+    // 不夹一下会排出一个几万像素宽的盒子。夹住不影响每个 word_box 的自身宽度。
+    probe.style.maxWidth = '1200px';
     var wbs = el('div', 'words_box');
     var nodes = [];
     need.forEach(function (c) {
@@ -556,6 +630,8 @@
     inp.style.fontSize = PER_PROBE_FONT + 'px';   // 与原站一致：探针恒 30px，与档位解耦
     wrap.appendChild(inp);
     wrap.style.visibility = 'hidden';   // 原站是直接 append 后清空，这里藏起来避免闪一下
+    // 同上：屏幕外的探针必须显式渲染，否则 input 没有布局，scrollWidth 恒为 0
+    wrap.style.contentVisibility = 'visible';
     box.appendChild(wrap);
 
     var testStr = new Array(501).join('中');
@@ -637,18 +713,30 @@
                 '<div class="word_cursor"></div></div>';
       });
       html += '</div><input class="input_box" type="text" autocomplete="off" spellcheck="false" ' +
-              'lang="zh-CN"' + (li !== 0 ? ' disabled' : '') + '></div>';
+              // size="1"：卡片的宽度已改成 max-content，若输入框保留默认 size=20，
+              // 它的「固有宽度」（90px 档约 1041px）会把短行的卡片一起撑宽，行与行宽度参差。
+              'size="1" lang="zh-CN"' + (li !== 0 ? ' disabled' : '') + '></div>';
     });
     this.linesBox.innerHTML = html;
 
     this.cards = Array.prototype.slice.call(this.linesBox.querySelectorAll('.level_para_line'));
+    this.maxReached = 0;   // 只有第 1 行可用；往后每推进一行就放开一行
     this.composing = false;
     this.cards.forEach(function (card, li) {
       var input = card.querySelector('.input_box');
       input.addEventListener('input', function (e) { self.onInput(li, input, e); });
       input.addEventListener('keydown', function (e) { self.onKeydown(li, input, e); });
       input.addEventListener('blur', function () { self.updateHint(); });
-      input.addEventListener('focus', function () { self.updateHint(); });
+      // 防御性同步：焦点落到哪一行，「当前行」就跟到哪一行。
+      // 现状：打完的行会被 disabled，用户点不进去（只能按 ← 回去），所以这条路径暂时走不到；
+      // 一旦放开「点回已打过的行改错字」，这里必须同步 lineIdx，否则下划线与拼音浮标会停在旧行。
+      input.addEventListener('focus', function () {
+        if (self.lineIdx !== li) {
+          self.lineIdx = li;
+          self.markCursor();
+        }
+        self.updateHint();
+      });
       // 输入法组字期间不判定（关键：避免把拼音字母当成正文对齐）
       input.addEventListener('compositionstart', function () {
         self.composing = true;
@@ -665,6 +753,7 @@
 
     // 把每个格子的宽度钉死为该字符在输入框里的推进宽度（汉字与标点逐格对齐的关键）
     this.applyCharWidths();
+    this.syncLineHeight();   // 量一次真实行高，喂给 content-visibility 的占位高度
 
     // 焦点到第一行
     var first = this.cards[0] && this.cards[0].querySelector('.input_box');
@@ -705,18 +794,20 @@
     var lineHasHan = units.some(function (u) { return u.han; });
     if (lineHasHan && /[a-zA-Z ,]{1,}$/.test(val)) return;
 
+    // 增量更新记录：把「本次输入框里的每个字符」与目标逐位比对后写回。
     var typed = Array.from(val);
-    var recs = this.records[li];
-
-    // 记录新增/回退
-    if (typed.length > recs.length) {
-      for (var k = recs.length; k < typed.length; k++) {
-        var target0 = units[k] ? units[k].ch : '';
-        recs.push({ ok: typed[k] === target0, ch: typed[k] });
-      }
-    } else if (typed.length < recs.length) {
-      recs.length = typed.length;
+    var upto = Math.min(typed.length, units.length);
+    // 旧实现只在长度变化时追加/截断 —— 同长度替换（全选改写、改中间一个字）时
+    // records 不更新，统计与结算仍按旧字符算对错；而且多打的字符也会被记成错误。
+    var upto = Math.min(typed.length, units.length);
+    var recs = this.records[li] || (this.records[li] = []);
+    for (var k = 0; k < upto; k++) {
+      var target0 = units[k] ? units[k].ch : '';
+      var ok0 = typed[k] === target0;
+      if (recs[k]) { recs[k].ok = ok0; recs[k].ch = typed[k]; }
+      else recs.push({ ok: ok0, ch: typed[k] });
     }
+    recs.length = upto;
 
     // 输入框为空：清空本行所有对错标记
     if (typed.length === 0) {
@@ -754,16 +845,34 @@
     if (units.length > 0 && typed.length >= units.length) {
       var tail = typed.slice(0, units.length).join('');
       if (/^[a-zA-Z ,]*$/.test(tail)) return;
-      // 原站 processPara：打超的字符不丢，自动带到下一行
-      this.advanceLine(li, typed.slice(units.length).join(''));
+      if (li >= this.maxReached) {
+        // 原站 processPara：打超的字符不丢，自动带到下一行
+        this.advanceLine(li, typed.slice(units.length).join(''));
+      } else if (typed.length > units.length) {
+        // 回头改前面的行时**不跳行**，否则刚补完一个字就被甩到下一行去了；多打的字直接截掉
+        input.value = typed.slice(0, units.length).join('');
+        this._lastSig = null;
+      }
     }
+  };
+
+  /* 统一管理「哪几行可以输入」。
+     规则：**已到达过的行一律可点可改**（index <= maxReached），没到过的行禁用。
+     以前是「只有当前行可用」，打完就 disable → 打错一个字只能按 ← 回去，
+     而且回去之后后面的行全变灰、点不回来。 */
+  Engine.prototype.setReach = function (n) {
+    if (n > (this.maxReached || 0)) this.maxReached = n;
+    var max = this.maxReached || 0;
+    this.cards.forEach(function (c, k) {
+      var inp = c.querySelector('.input_box');
+      if (inp) inp.disabled = k > max;
+    });
   };
 
   Engine.prototype.advanceLine = function (li, extra) {
     var self = this;
     var input = this.cards[li].querySelector('.input_box');
     var units = this.viewLines[li] || [];
-    input.disabled = true;
     if (extra) {
       // 本行只保留到刚好打满，多出来的交给下一行
       input.value = Array.from(input.value).slice(0, units.length).join('');
@@ -774,14 +883,16 @@
     for (var i = li + 1; i < this.cards.length; i++) {
       if ((this.viewLines[i] || []).length > 0) { nextIdx = i; break; }
     }
+    this.setReach(nextIdx >= 0 ? nextIdx : li);
     if (nextIdx >= 0) {
       var next = this.cards[nextIdx];
       var nin = next.querySelector('.input_box');
-      nin.disabled = false;
       this.lineIdx = nextIdx;
       setTimeout(function () {
+        if (self._destroyed || !self.root) return;
         nin.focus();
-        if (extra) {
+        // 只在下一行还是空的时候把多出来的字带过去，否则会盖掉人家已经改好的内容
+        if (extra && !nin.value) {
           nin.value = extra;
           self._lastSig = null;
           self.onInput(nextIdx, nin, null);   // 让下一行的对错着色与统计同步
@@ -804,10 +915,10 @@
       var prev = this.cards[li - 1];
       if (!prev) return;
       var pin = prev.querySelector('.input_box');
-      pin.disabled = false;
-      input.disabled = true;
+      if (self._destroyed || !self.root) return;
       this.lineIdx = li - 1;
       setTimeout(function () {
+        if (self._destroyed) return;
         pin.focus();
         try { pin.setSelectionRange(pin.value.length, pin.value.length); } catch (err) {}
       }, 20);
@@ -856,6 +967,12 @@
     // 定位到该字正上方（CSS 用 translateX(-50%) 做水平居中）
     var box = pt.wb.getBoundingClientRect();
     var host = this.root.getBoundingClientRect();
+    // 当前字被滚出可视区就藏起来，否则浮标会贴着顶边/底边不动
+    var vis = this.mainEl ? this.mainEl.getBoundingClientRect() : host;
+    if (box.bottom < vis.top + 8 || box.top > vis.bottom - 8) {
+      this.tipEl.style.display = 'none';
+      return;
+    }
     var left = box.left - host.left + box.width / 2;
     var top = box.top - host.top - 26;
     this.tipEl.style.left = Math.max(30, left) + 'px';
@@ -864,27 +981,27 @@
 
   /* ---------- [H] 统计 ---------- */
   Engine.prototype.beginIfNeeded = function () {
-    if (this.started) return;
+    if (this.started || this._destroyed) return;
     this.started = true;
     this.startTime = Date.now();
     var self = this;
     this.timer = setInterval(function () {
+      if (self._destroyed) { clearInterval(self.timer); return; }
       self.elapsed = (Date.now() - self.startTime) / 1000;
       self.refreshStats();
     }, 1000);
   };
 
   Engine.prototype.stats = function () {
-    var correct = 0, wrong = 0;
-    this.records.forEach(function (rs) {
-      rs.forEach(function (r) { if (r.ok) correct++; else wrong++; });
-    });
-    var done = 0;
-    this.records.forEach(function (rs, i) {
-      if (!rs) return;
-      var v = this.viewLines[i] || [];
-      done += Math.min(rs.length, v.length);
-    }, this);
+    // 一次遍历算完：原来分两趟（先数对错、再算进度），长文每次按键都要多扫一遍全部记录
+    var correct = 0, wrong = 0, done = 0;
+    for (var i = 0; i < this.records.length; i++) {
+      var rs = this.records[i];
+      if (!rs) continue;
+      for (var k = 0; k < rs.length; k++) { if (rs[k].ok) correct++; else wrong++; }
+      var v = this.viewLines[i];
+      done += Math.min(rs.length, v ? v.length : 0);
+    }
     var sec = this.started ? (Date.now() - this.startTime) / 1000 : 0;
     var speed = sec >= 1 ? Math.round(correct * 60 / sec) : 0;
     var acc = (correct + wrong) > 0 ? Math.round(correct / (correct + wrong) * 100) : 0;
@@ -899,7 +1016,7 @@
   Engine.prototype.refreshStats = function () {
     var s = this.stats();
     this.setStats(s.duration, s.speed, s.progress, s.total, s.accuracy);
-    this.setProcess();
+    this.setProcess(s.progress);   // 把算好的进度传过去，别让 setProcess 再算一遍
     return s;
   };
 
@@ -913,9 +1030,9 @@
     if (q('level_accuracy')) q('level_accuracy').textContent = acc + '%';
   };
 
-  Engine.prototype.setProcess = function () {
+  Engine.prototype.setProcess = function (progress) {
     var p = this.root.querySelector('#level_progress');
-    if (p) p.value = this.stats().progress;
+    if (p) p.value = (progress == null ? this.stats().progress : progress);
     // 原站单页关卡恒显示「上一关 / 下一关」；这里没有相邻文章时隐藏，避免出现死按钮
     var pre = this.root.querySelector('#bt_pre');
     var next = this.root.querySelector('#bt_next');
@@ -931,16 +1048,44 @@
     var s = this.stats();
     // 原站完成时没有单独的过关音：结算页 5 颗星逐颗亮起时播放 'star' 音效
     var self = this;
-    setTimeout(function () { self.onFinish(s, self.article); }, 220);
+    // 必须记住这个定时器：220ms 内用户若已经返回主页/切走，destroy() 要能取消它，
+    // 否则回调会在别的页面上把 location.hash 改成结算页，把人硬拽回来
+    if (this._finishTimer) clearTimeout(this._finishTimer);
+    this._finishTimer = setTimeout(function () {
+      self._finishTimer = null;
+      if (self._destroyed || !self.root || !self.root.isConnected) return;
+      self.onFinish(s, self.article);
+    }, 220);
   };
 
   Engine.prototype.restart = function () {
     clearInterval(this.timer);
-    this.mount(this.root, this.article, { onFinish: this.onFinish, onExit: this.onExit });
+    // 必须把 mount 时的整套 opts 传回去（含 onPrev / onNext），
+    // 只传 onFinish / onExit 会让「重来」后底栏的上一关/下一关消失。
+    this.mount(this.root, this.article, this._opts || { onFinish: this.onFinish, onExit: this.onExit });
+  };
+
+  /* 滚动时重算拼音浮标位置。
+     浮标是绝对定位在 .level_wrap 上的，正文在 .level_main 里滚动；
+     不重算的话滚一下浮标就留在原地（长文里会贴在顶部，很显眼）。 */
+  Engine.prototype.bindScroll = function () {
+    var self = this;
+    if (this._scrollHandler && this.mainEl) this.mainEl.removeEventListener('scroll', this._scrollHandler);
+    this._scrollHandler = function () {
+      if (self._scrollTick) return;          // 一帧最多算一次
+      self._scrollTick = requestAnimationFrame(function () {
+        self._scrollTick = 0;
+        if (self._destroyed) return;
+        self.updateHint();
+      });
+    };
+    if (this.mainEl) this.mainEl.addEventListener('scroll', this._scrollHandler, { passive: true });
   };
 
   Engine.prototype.destroy = function () {
     clearInterval(this.timer);
+    this._destroyed = true;
+    if (this._finishTimer) { clearTimeout(this._finishTimer); this._finishTimer = null; }
     this.finished = true;
     if (global.speechSynthesis) global.speechSynthesis.cancel();
     if (this._keyHandler) document.removeEventListener('keydown', this._keyHandler, true);
@@ -950,6 +1095,9 @@
     this._rctrlDirty = null;
     if (this._resizeHandler) window.removeEventListener('resize', this._resizeHandler);
     this._resizeHandler = null;
+    if (this._scrollHandler && this.mainEl) this.mainEl.removeEventListener('scroll', this._scrollHandler);
+    this._scrollHandler = null;
+    if (this._scrollTick) { cancelAnimationFrame(this._scrollTick); this._scrollTick = 0; }
     if (this.root) this.root.innerHTML = '';
     this.root = null;
   };
@@ -969,6 +1117,14 @@
 
     this._keyHandler = function (e) {
       if (self.finished) return;
+      // 确认弹窗开着时，全局快捷键一律让路（Esc 归弹窗自己处理）
+      if (global.Util.isConfirmOpen()) return;
+
+      /* —— 输入法组字期间不抢任何键 ——
+         打拼音还没上屏时：←/→ 是移动组字光标、Esc 是取消组字，
+         被这里 preventDefault 抢走会直接打断输入（实测组字中按 ← 会跳到上一行，
+         组字内容被丢弃）。keyCode 229 是输入法正在处理的兜底标记。 */
+      if (self.composing || e.isComposing || e.keyCode === 229) return;
 
       /* —— 右 Ctrl 朗读 —— */
       if (e.code === 'ControlRight') {
@@ -980,7 +1136,15 @@
       }
 
       if (e.key === 'Escape') {
-        if (self.started && !self.finished && !confirm('退出练习？本行进度不会保存。')) return;
+        // 用全站统一的确认弹窗，不再用原生 confirm（原生弹窗会卡住输入法、风格也不一致）
+        if (self.started && !self.finished) {
+          global.Util.confirm({
+            title: '退出练习？',
+            text: '本行进度不会保存，已打过的内容也不会计入这篇的练习记录。',
+            okText: '退出练习'
+          }, function () { self.onExit(); });
+          return;
+        }
         self.onExit();
         return;
       }
@@ -1007,15 +1171,13 @@
 
   Engine.prototype.gotoLine = function (i) {
     if (i < 0 || i >= this.cards.length) return;
-    this.cards.forEach(function (c, k) {
-      var inp = c.querySelector('.input_box');
-      inp.disabled = !(k <= i);
-    });
+    var self = this;
+    this.setReach(i);   // 往前翻也算「到达过」，之后可以点回来改
     this.lineIdx = i;
     var card = this.cards[i];
     var inp = card.querySelector('.input_box');
-    inp.disabled = false;
     setTimeout(function () {
+      if (self._destroyed) return;
       inp.focus();
       try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
       card.scrollIntoView({ block: 'center', behavior: 'smooth' });
