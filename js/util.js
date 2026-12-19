@@ -71,8 +71,149 @@
     return t;
   }
 
+  /* ===== 清除「键盘打不出来的字符」 =====
+     为什么必须有这个功能：判分是逐位比对（typed[i] === target[i]），
+     文章里混进一个 → 或 emoji，这一位就**永远**打不对，整篇卡在那一行；
+     零宽字符（U+200B）更隐蔽 —— 看不见、删不掉、还白差一位。
+     策略用白名单而不是黑名单：黑名单永远列不全，白名单才能保证「留下来的都能打出来」。
+     刻意保留、不做归一化：全角字符 U+FF00–FFEF（输入法全角模式可打）、全角空格 U+3000。 */
+  function isTypeableChar(ch) {
+    var p = ch.codePointAt(0);
+    if (p >= 0x20 && p <= 0x7E) return true;        // ASCII 可打印
+    if (p === 0x09 || p === 0x0A) return true;      // 制表 / 换行
+    if (p >= 0x4E00 && p <= 0x9FFF) return true;    // 汉字
+    if (p >= 0x3400 && p <= 0x4DBF) return true;    // 汉字扩展 A
+    if (p >= 0x3000 && p <= 0x303F) return true;    // 中文标点 、。《》「」【】
+    if (p >= 0xFF00 && p <= 0xFFEF) return true;    // 全角 ，！？：；（）￥１２
+    return '…—“”‘’·'.indexOf(ch) >= 0;               // 中文排版常用的散装标点
+  }
+
+  /* 只数个数、不生成新字符串 —— 给「实时提示」用，避免每次输入都多分配一份全文 */
+  function countUntypeable(text) {
+    var src = String(text == null ? '' : text), n = 0;
+    for (var i = 0; i < src.length;) {
+      var ch = String.fromCodePoint(src.codePointAt(i));
+      i += ch.length;
+      if (!isTypeableChar(ch)) n++;
+    }
+    return n;
+  }
+
+  /* 返回 { text: 清洗后的文本, removed: [{ch, count}]（按首次出现排序）, count: 共删掉几个 }
+     顺带把 \r\n / \r 归一成 \n，且不把它计入 removed（换行不是「符号」）。 */
+  function stripUntypeable(text) {
+    var src = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+    var out = '', removed = [], seen = Object.create(null), count = 0;
+    // 按码点走，避免 emoji 这类代理对被拆成两个「半个字符」
+    for (var i = 0; i < src.length;) {
+      var ch = String.fromCodePoint(src.codePointAt(i));
+      i += ch.length;
+      if (isTypeableChar(ch)) { out += ch; continue; }
+      if (!seen[ch]) { seen[ch] = { ch: ch, count: 0 }; removed.push(seen[ch]); }
+      seen[ch].count++;
+      count++;
+    }
+    return { text: out, removed: removed, count: count };
+  }
+
+  /* 数一数 toChinesePunct 会改动几个半角字符（只用于给用户一个「转了几个」的反馈）。
+     ⚠ 必须与 toChinesePunct 的规则保持一致：数字里的小数点/千分位不算。 */
+  function countHalfPunct(s) {
+    var n = 0;
+    String(s == null ? '' : s).replace(/[,.!?;:()\[\]<>~"']/g, function (m, i, str) {
+      if ((m === '.' || m === ',') &&
+          /[0-9]/.test(str.charAt(i - 1)) && /[0-9]/.test(str.charAt(i + 1))) return m;
+      n++;
+      return m;
+    });
+    return n;
+  }
+
+  /* ---------------- 通用确认弹窗 ----------------
+     全站唯一一套：删除文章、退出练习都走这里，避免再出现原生 confirm()
+     （原生 confirm 会卡住输入法，而且风格与页面不一致）。
+     防误触约定：默认焦点在「取消」、Esc 取消、点蒙层取消、不把回车绑成危险操作。
+     opts.title / opts.text 传**纯文本**，内部统一 esc，调用方不要自己转义。 */
+  var confirmEl = null;
+
+  function onConfirmKey(e) {
+    if (!confirmEl) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();   // 别再触发页面上的 Esc（退出练习 / 退出删除模式）
+      closeConfirm();
+    }
+  }
+
+  function closeConfirm() {
+    if (confirmEl && confirmEl.parentNode) confirmEl.parentNode.removeChild(confirmEl);
+    confirmEl = null;
+    document.removeEventListener('keydown', onConfirmKey, true);
+  }
+
+  function confirmDialog(opts, onOk) {
+    opts = opts || {};
+    closeConfirm();
+    var mask = el('div', 'editor_mask confirm_mask');
+    mask.innerHTML =
+      '<div class="confirm_box" role="alertdialog" aria-modal="true">' +
+      '  <h3>' + esc(opts.title || '确认操作') + '</h3>' +
+      (opts.text ? '<p>' + esc(opts.text) + '</p>' : '') +
+      '  <div class="confirm_actions">' +
+      '    <button class="btn" data-cf="cancel" type="button">' + esc(opts.cancelText || '取消') + '</button>' +
+      '    <button class="btn ' + (opts.danger === false ? 'btn-primary' : 'btn-danger-solid') +
+      '" data-cf="ok" type="button">' + esc(opts.okText || '确定') + '</button>' +
+      '  </div>' +
+      '</div>';
+    document.body.appendChild(mask);
+    confirmEl = mask;
+    document.addEventListener('keydown', onConfirmKey, true);
+
+    mask.querySelector('[data-cf="cancel"]').addEventListener('click', closeConfirm);
+    mask.querySelector('[data-cf="ok"]').addEventListener('click', function () {
+      closeConfirm();
+      if (onOk) onOk();
+    });
+    // 点蒙层空白 = 取消（这里没有会丢失的内容，取消是安全方向）
+    mask.addEventListener('click', function (e) { if (e.target === mask) closeConfirm(); });
+    mask.addEventListener('keydown', function (e) { trapTab(mask, e); });
+
+    setTimeout(function () {
+      var c = mask.querySelector('[data-cf="cancel"]');
+      if (c) c.focus();
+    }, 20);
+  }
+
+  function isConfirmOpen() { return !!confirmEl; }
+
+  /* 弹窗内 Tab 循环：焦点只在弹窗里的可交互元素之间转，不跑到背后的页面（可访问性）
+     到最后一个再 Tab 回第一个；到第一个再 Shift+Tab 回最后一个 */
+  function trapTab(container, e) {
+    if (e.key !== 'Tab' || !container) return;
+    var nodes = container.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), ' +
+      'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    var list = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (typeof n.getClientRects === 'function' && n.getClientRects().length === 0) continue;
+      list.push(n);
+    }
+    if (!list.length) return;
+    var first = list[0], last = list[list.length - 1], active = document.activeElement;
+    if (e.shiftKey) {
+      if (active === first || !container.contains(active)) { e.preventDefault(); last.focus(); }
+    } else {
+      if (active === last || !container.contains(active)) { e.preventDefault(); first.focus(); }
+    }
+  }
+
   global.Util = {
     el: el, esc: esc, pad2: pad2, fmtTime: fmtTime, fmtClock: fmtClock,
-    toChinesePunct: toChinesePunct
+    toChinesePunct: toChinesePunct, countHalfPunct: countHalfPunct,
+    isTypeableChar: isTypeableChar, stripUntypeable: stripUntypeable,
+    countUntypeable: countUntypeable,
+    confirm: confirmDialog, closeConfirm: closeConfirm, isConfirmOpen: isConfirmOpen,
+    trapTab: trapTab
   };
 })(window);

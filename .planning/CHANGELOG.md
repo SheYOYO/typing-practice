@@ -301,3 +301,35 @@
 **验收**：`regression.cjs` **63/63**（新增：按钮顺序与文案、4 个 `.btn-ico` 存在、
 页面已无常驻输入框、**导入文档解析结果预填进弹层**（用 `setInputFiles` 造的内存 .txt 验证）、
 示例预填、取消不误入库）；`e2e_finish.cjs` 8/8；`file://` 直开 0 报错。
+
+---
+
+## v0.21 — 稳定性加固与数据保护（2026-12-19）
+
+**审查范围**：`js/app.js` / `js/engine.js` / `js/util.js` / `js/result.js` / `js/audio.js` / `js/pinyin.js` / `css/*`。
+
+**修掉的问题**（均已写进 `.planning/tools/probe_v021_robust.cjs` 回归，42 项）：
+1. `onInput` 记录同步：旧实现只在长度变化时追加/截断 → 同长度替换（全选改写、改中间字）时
+   `records` 不更新，结算/统计仍按旧字算对错；且 `typed.length > units.length` 时多打的字被记成
+   wrong（advanceLine 只裁了 input.value 没裁 records）。改为每次逐位重算、`recs.length = min(typed, units)`。
+2. `finish()` 的 220ms `setTimeout` 未保存句柄：destroy 无法取消 → 离开后回调把 `location.hash`
+   改成 `#/r/<id>`，把人硬拽回结算页；新增 `_finishTimer` + `_destroyed` 守卫。
+3. 离开后残留的 `advanceLine` / `gotoLine` / `onKeydown` / 滚动 rAF / 计时器回调：
+   加 `_destroyed` 守卫；计时器回调自清。
+4. `result.js` 的 `article.title` 未转义直接拼 innerHTML → 标题含 HTML 会被执行；改 `Util.esc`。
+5. `readJSON` 解析失败静默返回默认值，下次写入覆盖原数据 → 原文另存 `<key>_corrupt`；
+   `getImported/getProgress` 做类型兜底；`loadCfg` 加 `normalizeCfg`（hint/sound/volume/theme/bg/dark/fontSize 全部收进合法范围）。
+6. 删除 / 撤销：旧代码不检查 `saveImported/setProgress` 返回值 → 改为事务式（失败回滚另一半）并红字提示；
+   `pendingImportUndo` 在新写入时作废。
+7. 新文章 id 只有 `Date.now()` → 加随机后缀 + 查重。
+8. 弹窗焦点圈定：`Util.trapTab`，编辑弹层 / 确认弹窗 Tab、Shift+Tab 在弹窗内循环。
+9. `route()` 容错：`safeDecode` + try/catch；`#/r/<id>` 必须与 `lastResult.id` 一致。
+10. 其他：`Engine.mount` 重新 `loadCfg()`（导入备份的 cfg 立即生效）；`saveCfg` 返回 bool + 失败可见警告；
+    UI 错误提示用 `.imp_tip.is_err` 红色；多标签页 `storage` 事件自动刷新主页；大文件导入预拦截；
+    `measureWidths` 去重改哈希表；音频解锁监听移到 boot 只挂一次。
+
+**测试**：`probe_v021_robust.cjs` 42/42；`regression.cjs` 63/63；`probe_v016/017/018/019` 27/19/11/14；
+`e2e_finish.cjs` 全过；`probe_v020_backup.cjs` 36/36；控制台全程 0 报错。
+**工具**：`.planning/tools/*.cjs` 的 `EXE` 统一加 Chrome/Edge 回退（本机已无 ms-playwright 缓存）。
+**仍未动 / 已知限制**：多音字单读、标点统一误伤（`12:30`/`don't`/`℃`）、文档顺序（见 ROADMAP §6）；
+`roadmap_check.py` 的 2 项既有告警（L0 超限、`8.2` 指针）与本次无关。

@@ -1,7 +1,13 @@
 /* 验证：原站的 input_box 字号是否恒定 30px（与「中文大小」档位解耦），我方是否绑到了档位 */
 const { chromium } = require('playwright-core');
 const path = require('path');
-const EXE = path.join(process.env.HOME, 'AppData/Local/ms-playwright/chromium-1243/chrome-win64/chrome.exe');
+const EXE = (function () {
+  var p = path.join(process.env.HOME || '', 'AppData/Local/ms-playwright/chromium-1243/chrome-win64/chrome.exe');
+  if (require('fs').existsSync(p)) return p;
+  var cand = [process.env.NZD_CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'];
+  for (var i = 0; i < cand.length; i++) if (cand[i] && require('fs').existsSync(cand[i])) return cand[i];
+  return p;
+})();
 
 (async () => {
   const browser = await chromium.launch({ executablePath: EXE, args: ['--ignore-certificate-errors', '--no-sandbox', '--disable-gpu'] });

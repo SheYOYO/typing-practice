@@ -5,7 +5,13 @@ const { chromium } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 
-const EXE = path.join(process.env.HOME, 'AppData/Local/ms-playwright/chromium-1243/chrome-win64/chrome.exe');
+const EXE = (function () {
+  var p = path.join(process.env.HOME || '', 'AppData/Local/ms-playwright/chromium-1243/chrome-win64/chrome.exe');
+  if (require('fs').existsSync(p)) return p;
+  var cand = [process.env.NZD_CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'];
+  for (var i = 0; i < cand.length; i++) if (cand[i] && require('fs').existsSync(cand[i])) return cand[i];
+  return p;
+})();
 const BASE = 'http://127.0.0.1:8899/index.html';
 const TEXT = fs.readFileSync(path.join(__dirname, '../reference/origin/huoda.txt'), 'utf8');
 
@@ -47,9 +53,9 @@ async function enterPractice(page) {
      await page.locator('#imp_file_btn').count() === 1 && await page.locator('#imp_delmode').count() === 1);
   const blocks = await page.evaluate(() => [...document.querySelectorAll('.imp_actions .btn')]
     .map(b => b.innerText.trim()));
-  ok('四个组块按钮依次为 自定义文章 / 导入文档 / 删除 / 示例',
-     blocks.join('|') === '自定义文章|导入文档|删除|示例', blocks.join('|'));
-  ok('组块按钮内联了 SVG 图标', await page.locator('.imp_actions .btn .btn-ico').count() === 4);
+  ok('组块按钮依次为 自定义文章 / 导入文档 / 删除 / 示例 / 导出备份 / 导入备份',
+     blocks.join('|') === '自定义文章|导入文档|删除|示例|导出备份|导入备份', blocks.join('|'));
+  ok('组块按钮内联了 SVG 图标', await page.locator('.imp_actions .btn .btn-ico').count() === 6);
   ok('页面上不再有常驻的正文输入框（编辑改走弹层）',
      await page.locator('#imp_text').count() === 0 && await page.locator('#imp_title').count() === 0);
 

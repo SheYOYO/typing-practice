@@ -848,3 +848,61 @@ function svgIco(paths) {
 
 **验收**：`regression.cjs` **63/63**（新增 7 项，其中「导入文档预填」用
 `page.setInputFiles` 塞内存 .txt 验证）；`e2e_finish.cjs` 8/8；`file://` 直开 0 报错。
+
+## F25 — 导出备份 / 导入备份（换浏览器迁移）（2026-12-19）
+
+### F25.1 根因
+localStorage 按「浏览器 + 源(origin)」隔离：Chrome 与 Edge/Firefox 各是一份空库；
+同一浏览器 `file://` 与 `http://127.0.0.1:8899` 也不同源；无痕/换配置文件同理。
+存储键：`nzd_articles_v1`（导入文章）、`nzd_progress_v1`（进度+最好成绩）、`nzd_cfg_v2`（设置，engine.js）。
+
+### F25.2 备份格式
+`{ app:"nzd", version:1, exportedAt, articles:[导入文章], progress:{id:rec}, cfg }`，
+`JSON.stringify` 紧凑输出 → `Blob(type:'application/json;charset=utf-8')` → `<a download>`；
+文件名 `哪吒打字-备份-YYYY-MM-DD.json`。正文里的 `\r\n`、引号、emoji、零宽字符原样保留（JSON 转义，不归一化）。
+
+### F25.3 导入校验（全有或全无）
+- 解码走 `readPlain→decodeText`：UTF-8 严格解（去 BOM）→ 失败回退 GB18030（记事本另存 ANSI 可救）。
+- `app==='nzd'`、`version` 为 1..BACKUP_VER 整数；`articles` 数组、每篇 `id` 合法（拒 `__proto__`/`constructor`/`prototype`）、
+  `text` 为字符串且字数 ≤ `MAX_CHARS`、`builtin` 强制 false；`progress` 逐字段校验数值/布尔；`cfg` 白名单校验。任一不过 → 整份拒绝。
+- 截断/改坏 = JSON.parse 失败 → 整份拒绝；不会出现「导入一半」「正文残缺」。
+
+### F25.4 合并与回滚
+- 文章：同 id 保留本机正文；本机没有且不是内置 id 的追加。进度：attempts 取 max、done 取或、best 比 speed 再比 accuracy；
+  只保留「仍在的文章 / 内置文章」的进度。cfg：仅当本机 `nzd_cfg_v2` 不存在时套用。
+- 写入：先写文章、再写进度；进度写失败 → 回滚文章；成功与否都给出明确提示（配额满用 STORAGE_FULL_MSH 同口径）。
+- 导入后提示带 `#undo_import`「撤销导入」按钮（快照 = 导入前的两串 JSON）；删除操作会作废旧快照。
+
+### F25.5 测试
+`.planning/tools/probe_v020_backup.cjs` **36/36**（导出完整性/UTF-8 无 BOM、干净 context 导入逐字符一致、
+撤销、重复导入、同 id 不覆盖正文+刷新更好成绩、9 类坏文件全拒且本机不变、BOM 文件、进度配额失败回滚、控制台 0 错）。
+`regression.cjs` 更新组块按钮断言为 6 个后 **63/63**。
+环境注记：本机 `ms-playwright` 缓存已不在，测试脚本 `EXE` 增加 Chrome/Edge 回退（原先只有 ms-playwright 路径）；
+`playwright-core` 装在测试机本地某个 node_modules 里，跑探针时用 `NODE_PATH` 指向它即可。
+
+## F26 — 稳定性审查（v0.21，2026-12-19）
+
+### F26.1 判定记录的两个真 bug（已修，F26.2 测试）
+- `onInput` 旧分支：`typed.length > recs.length` 才 push、`<` 才截断。
+  → 同长度替换：`records` 保留旧 `{ok,ch}`，`stats()` 用旧结果算对错（界面变色了，结算还是错的）。
+  → 多打：`typed=29, units=27` 先 push 29 条（第 28/29 条 target='' → ok=false），随后 `advanceLine`
+    只裁 `input.value` 不裁 `records`，多打的字被永久计为错。
+- 修法：每次输入对 `min(typed.length, units.length)` 逐位重算 `rec=typed[k]===units[k].ch`，并 `recs.length=upto`。
+- 连带：`advanceLine` 带字进下一行时，下一行 `onInput` 会正常记下错字（那是真实输入，应计错）。
+
+### F26.2 异步泄漏清单
+- `finish()` 220ms timer → 存 `_finishTimer`，`destroy` 清除；回调再验 `_destroyed || !root.isConnected`。
+- `advanceLine/gotoLine/onKeydown` 的 setTimeout、`bindScroll` 的 rAF、`setInterval` 回调全部加 `_destroyed` 守卫。
+- `viewPractice` 的 pointerdown/keydown unlock 监听移到 `boot()` 只挂一次。
+
+### F26.3 数据保护
+- `readJSON` 损坏 → 原文写 `<key>_corrupt`（不覆盖、不清除）；`getImported` 过滤缺 id/text 的条目；`getProgress` 要求非数组对象。
+- `deleteArticles`/`undoDelete` 双写事务：先文章后进度，失败回滚；提示区分成功/失败（`is_err` 红字）。
+- `normalizeCfg` 边界：`sound_volume` 0~10 整数、`fontSize` 1~9 整数、`hint` 三选一、`bg` 必须命中主题表、theme '0'..'3'、dark 布尔。
+- `Engine.mount()` 重新 `loadCfg()`：v0.20 导入备份的 cfg 之前要刷新才生效，现进练习即生效。
+- 多标签：`storage` 事件只在 `app_home` 且无弹层时 `viewHome()`；编辑/导入/删除每次操作前都重读 localStorage，不互相覆盖。
+
+### F26.4 测试
+`probe_v021_robust.cjs` **42/42**（①多打/同长度 6 项 ②finish 取消 2 项 ③XSS 3 项 ④损坏存档 5 项
+⑤删除/撤销回滚 5 项 ⑥id 撞车 3 项 ⑦焦点圈定 6 项 ⑧畸形 hash 4 项 ⑨设置归一/备份设置生效/设置写失败警告/多标签 8 项，含各段控制台 0 错）。
+其余：regression 63、v016 27、v017 19、v018 11、v019 14、e2e_finish 全过、v020 36。

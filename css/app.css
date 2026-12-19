@@ -49,11 +49,11 @@ body {
 .imp-block { display: inline-flex; align-items: center; gap: 7px; }
 .btn-ico { flex: 0 0 auto; display: block; }
 .imp_tip { font-size: 13px; color: #2e9e5b; }
+.imp_tip.is_err { color: #c02b3d; }
 .imp_count {
   font-size: 13px; color: #7a8798; font-variant-numeric: tabular-nums;
   padding: 2px 10px; border-radius: 20px; background: #f2f5f9; white-space: nowrap;
 }
-.imp_hint { font-size: 12.5px; color: #93a2b3; margin-top: 12px; line-height: 1.6; }
 .imp_count.warn  { color: #b26a00; background: #fff5e6; }
 .imp_count.over  { color: #c02b3d; background: #ffe9ec; font-weight: 600; }
 
@@ -299,6 +299,11 @@ body {
 .count5 li.on .reach-tips { color: #e08a00; }
 
 .result_actions { display: flex; justify-content: center; gap: 14px; margin-top: 28px; flex-wrap: wrap; }
+/* 成绩没存进去（存储写满）时的警告条 */
+.result_warn {
+  margin-bottom: 14px; padding: 10px 14px; border-radius: 10px;
+  background: #fff8ec; border: 1px solid #ffe2b8; color: #9a5b00; font-size: 13px; line-height: 1.7;
+}
 
 @media (max-width: 760px) {
   .count5 { grid-template-columns: repeat(3, 1fr); }
@@ -354,4 +359,61 @@ body {
 .editor_foot {
   display: flex; justify-content: flex-end; gap: 10px;
   padding: 14px 20px; border-top: 1px solid #e8eef5; background: #fbfdff;
+}
+
+/* 「清理特殊符号」：紧邻「取消」的次级按钮。
+   刻意给浅蓝底 + 描边 + 图标 —— 早先做成「透明底灰字」，用户根本注意不到它。 */
+.btn-quiet {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: #f1f7fd; border-color: #cfe3f7; color: #2f5578;
+  padding-left: 13px; padding-right: 15px;
+}
+.btn-quiet:hover {
+  background: #e4f1fe; border-color: #8ec8ef; color: #1e88e5; transform: none;
+}
+
+/* 清理结果提示（带「撤销」） */
+.editor_note {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-size: 12.5px; line-height: 1.6; padding-top: 8px;
+}
+.editor_note:empty { display: none; }
+.editor_note.is_ok { color: #2e9e5b; }
+.editor_note.is_empty { color: #93a2b3; }
+/* 检测到「打不出的符号」时的提醒条：要显眼，否则用户不知道该去点哪个按钮 */
+.editor_note.is_warn {
+  color: #9a5b00; background: #fff8ec; border: 1px solid #ffe2b8;
+  border-radius: 8px; padding: 7px 12px;
+}
+.editor_note .editor_undo {
+  font-size: 12px; padding: 2px 10px; border-radius: 999px;
+  border: 1px solid #b9e3c9; background: #eafaf0; color: #1f8f4d; cursor: pointer;
+  transition: all .18s ease;
+}
+.editor_note .editor_undo:hover { background: #1f8f4d; border-color: #1f8f4d; color: #fff; }
+
+/* ---------------- 删除确认弹窗（防误删） ----------------
+   复用 .editor_mask 的蒙层；盒子更窄，默认焦点在「取消」。 */
+.confirm_mask { z-index: 8000; }   /* 必须盖住拼音浮标(6999)与底栏(1000) */
+.confirm_box {
+  width: min(430px, 92vw); box-sizing: border-box;
+  background: #fff; border-radius: 16px; padding: 24px 24px 18px;
+  box-shadow: 0 24px 60px rgba(15, 35, 60, .3);
+  animation: cfIn .18s ease;
+}
+@keyframes cfIn {
+  from { opacity: 0; transform: translateY(-6px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+.confirm_box h3 { margin: 0 0 10px; font-size: 17px; color: #10365e; font-weight: 600; }
+.confirm_box p { margin: 0 0 20px; font-size: 13.5px; line-height: 1.75; color: #7d8ea1; }
+.confirm_actions { display: flex; justify-content: flex-end; gap: 10px; }
+.btn-danger-solid {
+  background: linear-gradient(135deg, #f2566c, #c02b3d);
+  border-color: transparent; color: #fff;
+}
+.btn-danger-solid:hover {
+  background: linear-gradient(135deg, #f2566c, #c02b3d);
+  border-color: transparent; color: #fff;
+  box-shadow: 0 6px 16px rgba(192, 43, 61, .35);
 }

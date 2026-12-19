@@ -55,6 +55,7 @@
     /* 渲染结算页到容器；返回可绑定按钮的 DOM */
     render: function (container, article, stats, opts) {
       opts = opts || {};
+      var esc = global.Util.esc;
       var failed = stats.accuracy < 60;
       var stars = failed ? 0 : starsOf(stats);
       var rank = rankIndex(stats.speed);
@@ -93,7 +94,7 @@
         '    </div>' +
         '    <div class="stars_col">' +
         '      <div class="reward_h"><h3>' + (failed ? '闯关失败！💔' : '恭喜过关') + '</h3></div>' +
-        '      <p class="result_sub">' + (failed ? '你打错了太多字，再接再厉吧！' : '《' + article.title + '》 · 完成练习') + '</p>' +
+        '      <p class="result_sub">' + (failed ? '你打错了太多字，再接再厉吧！' : '《' + esc(article.title || '') + '》 · 完成练习') + '</p>' +
         '      <ul class="reward_list">' +
         rewardRow('准确率', accPct + '%', accPct, accScore) +
         rewardRow('打字速度', stats.speed + 'WPM', spdPct, spdScore) +

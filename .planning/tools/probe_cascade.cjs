@@ -3,7 +3,13 @@
 const { chromium } = require('playwright-core');
 const path = require('path');
 
-const EXE = path.join(process.env.HOME, 'AppData/Local/ms-playwright/chromium-1243/chrome-win64/chrome.exe');
+const EXE = (function () {
+  var p = path.join(process.env.HOME || '', 'AppData/Local/ms-playwright/chromium-1243/chrome-win64/chrome.exe');
+  if (require('fs').existsSync(p)) return p;
+  var cand = [process.env.NZD_CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'];
+  for (var i = 0; i < cand.length; i++) if (cand[i] && require('fs').existsSync(cand[i])) return cand[i];
+  return p;
+})();
 
 (async () => {
   const browser = await chromium.launch({

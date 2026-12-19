@@ -17,4 +17,5 @@ build/
 # .workbuddy/  交给我用的会话记忆（项目红线等已在 README / 产品底线.md 中）
 # .planning/reference/  复刻时的原站取证素材（页面快照 / 截图），体积大且版权归原站
 .workbuddy/
+.workbuddy-ai/
 .planning/reference/
